@@ -37,7 +37,7 @@ Measured on a **Sony BRAVIA 4K UR3** (Android 10, 2.2 GB of memory) with the sam
 | Opening from a fresh start | about 0.4 s | about 0.4 s |
 | Memory behind another app | about 72 MB (one reading) | about 32 MB |
 
-Right after an install or update, version 2.0 had about 6 to 10% slow frames in its first moments. Later starts had none. Version 1 was not measured right after an install.
+The memory figures are from before the animations and changing photos were added; with them, 2.0 uses about 45 to 60 MB while it is on screen. The first time each screen is used after an install or update, up to about 20% of frames can be slow, once. The first frames after a start or on coming home can also be slow. Version 1 was not measured right after an install.
 
 ---
 
@@ -87,4 +87,4 @@ Output APK is generated at `build\tvhome.apk`.
 ## Author & License
 
 Engineered by **Armaan Yadav** ([Subset28](https://github.com/Subset28)) · **Armaan Tech Tips**.  
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). The background photos are CC0, from Wikimedia Commons: see [CREDITS.md](assets/backgrounds/CREDITS.md).
