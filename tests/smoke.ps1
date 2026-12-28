@@ -18,7 +18,7 @@
   powershell -ExecutionPolicy Bypass -File .\tests\smoke.ps1
 #>
 param(
-    [string]$AdbPath = (Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'),
+    [string]$AdbPath = (Join-Path $(if ($env:HECKER_TOOLS) { $env:HECKER_TOOLS } else { Join-Path $HOME 'tv-tools' }) 'platform-tools\adb.exe'),
     [string]$ApkPath = (Join-Path (Split-Path $PSScriptRoot -Parent) 'build\tvhome.apk'),
     [string]$OutDir  = $env:TEMP
 )

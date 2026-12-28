@@ -4,13 +4,11 @@
 
 ![Hecker TV Ultra Screenshot](assets/screen.png)
 
-**A high-performance, ultra-minimalist, telemetry-free custom home launcher for Android TV.**  
-*Engineered for zero-jank 60 FPS navigation on Sony BRAVIA and Android TV devices.*
+**A calm, cozy home screen for Android TV. No ads, no tracking.**
 
 [![Platform](https://img.shields.io/badge/Platform-Android%20TV%20%7C%20Google%20TV-3DDC84?style=flat-square&logo=android)](https://github.com/Subset28/hecker-tv)
 [![API](https://img.shields.io/badge/API-28%2B%20(Target%2034)-blue?style=flat-square)](https://github.com/Subset28/hecker-tv)
 [![License](https://img.shields.io/badge/License-MIT-purple?style=flat-square)](LICENSE)
-[![Frame Latency](https://img.shields.io/badge/Frame%20Latency-5ms%20Median-brightgreen?style=flat-square)](https://github.com/Subset28/hecker-tv)
 
 </div>
 
@@ -18,26 +16,28 @@
 
 ## Highlights
 
-- ⚡ **Zero-Jank Performance:** Custom lean view pipeline achieving **5 ms median frame latency** and **0 missed vsync frames** on real 4K TV hardware.
-- 🎨 **Modern Minimalist UI:** Elegant typography, subtle letterspaced *Armaan Tech Tips* branding badge, and glowing Electric Cyan (`#38BDF8`) elevation focus rings.
-- 📺 **Instant TV Inputs:** Direct one-click switching between HDMI inputs, cable/tuner, and external sources without fumbling for manufacturer remotes.
-- 🎙️ **Intelligent Search:** Voice and typed search with local app auto-launching and fallback to YouTube TV/media search.
-- 🍿 **Private Plex Integration:** Local-only "Continue Watching" and "On Deck" row fetched directly from your self-hosted Plex server (no external relays or token leaks).
-- ⛅ **Live Weather & Clock:** Keyless, privacy-respecting live local weather fetched from Open-Meteo.
-- 🛡️ **Built-in App Manager:** Hold any tile on the remote to reorder with a live tilt animation; hide bloatware apps; install sideloaded APKs directly from storage.
+- 🏔️ **A view that follows your day:** landscapes and city skylines that suit the time of day, with a new one every 15 minutes. Prefer one view? Keep the mountain photo in four kinds of light (morning, daylight, golden hour, night).
+- 🎬 **Continue watching from Plex:** pause on a show and its artwork and title fill the screen. It talks only to a server on your home network.
+- 🗂️ **Your apps, your order:** hold OK on an app to pick it up, move it with the arrows, press OK to drop it. Hide what you don't use, and give apps a row of their own with groups.
+- 📺 **Inputs:** switch to HDMI, antenna or cable from the home screen, on TVs that let apps do so.
+- 🎙️ **Search:** say or type an app, a show or a video.
+- ⛅ **Clock and weather:** from Open-Meteo, no account or key.
+- 📦 **Install app files:** choose an `.apk` from the TV's storage. Android always asks before installing.
 
 ---
 
-## Performance Benchmarks
+## Performance
 
-Measured on physical **Sony BRAVIA 4K UR3** via `dumpsys gfxinfo`:
+Measured on a **Sony BRAVIA 4K UR3** (Android 10, 2.2 GB of memory) with the same button presses, using `dumpsys gfxinfo` and `dumpsys meminfo`, on 2026-12-27:
 
-| Metric | Stock Google TV Launcher | Hecker TV Ultra |
+| | Version 1 | Version 2.0 |
 |---|---|---|
-| **Janky Frames** | ~29% – 82% | **< 2.5%** |
-| **Median Frame Latency** | ~17 ms | **5 ms** |
-| **Missed Vsync Frames** | 96+ | **0** |
-| **Background Memory** | 180+ MB | **~38 MB** |
+| Median frame | 5 ms | 5 ms |
+| Slow frames while browsing | 0% | 0% |
+| Opening from a fresh start | about 0.4 s | about 0.4 s |
+| Memory behind another app | about 72 MB (one reading) | about 32 MB |
+
+Right after an install or update, version 2.0 had about 6 to 10% slow frames in its first moments. Later starts had none. Version 1 was not measured right after an install.
 
 ---
 
@@ -52,7 +52,7 @@ Place your connection configuration in `/sdcard/tvhome/plex.json` (or `/sdcard/A
 }
 ```
 
-Then toggle on **Plex** in Customize settings. Plain HTTP is strictly guarded and only allowed for RFC1918 private home subnets (`192.168.x.x`, `10.x.x.x`, `172.16.x.x`), ensuring your token never transmits over public networks.
+Then switch on **Continue watching** in Settings. Plain HTTP is strictly guarded and only allowed for RFC1918 private home subnets (`192.168.x.x`, `10.x.x.x`, `172.16.x.x`), ensuring your token never transmits over public networks.
 
 ---
 
@@ -64,7 +64,10 @@ The project builds standalone using pure Java and Android SDK command-line tools
 - JDK 17
 - Android SDK Build-Tools 34.0.0 (`aapt2`, `d8`, `zipalign`, `apksigner`)
 - Android 34 platform jar (`android.jar`)
-- Release keystore (`tvhome-release.keystore`)
+
+The script looks for these in `~\tv-tools`; use `-Tools <folder>` for another place.
+
+It signs with the release keystore when there is one. Otherwise it makes a local key and says so. Android only updates an app in place when both versions have the same key, so a TV with a build signed by another key needs that one uninstalled first.
 
 ### Build Command
 ```powershell
@@ -77,7 +80,7 @@ Output APK is generated at `build\tvhome.apk`.
 ## Testing
 
 - `tests\fake_plex.py` — Standalone local Python server mocking Plex MediaContainer XML/JSON endpoints for test suites.
-- `tests\smoke.ps1` — Automated ADB smoke test verifying install, launch, D-pad traversal, and crash buffer integrity on emulators and real TVs.
+- `tests\smoke.ps1` — Automated ADB smoke test for the emulator: install, launch, D-pad, and no crashes. It never touches a real TV.
 
 ---
 

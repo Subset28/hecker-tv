@@ -1,5 +1,6 @@
 package com.hecking.tvlauncher;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -10,32 +11,36 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.MediaStore;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.widget.Toast;
+import android.provider.Settings;
+import android.text.format.Formatter;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.UUID;
 
 /**
  * Installs an APK the user chooses from the .apk files in storage.
  *
- * Nothing is downloaded or suggested here. The user picks a file from the list,
- * sees the app name, and confirms in Android's install screen. Android also asks
- * the user to allow "Install unknown apps" for this launcher the first time.
+ * Nothing is downloaded or suggested here. The user picks a file from the list and confirms in Android's
+ * own install screen. Android also asks to allow "Install unknown apps" for this launcher the first time.
  */
 public class InstallerActivity extends Activity {
 
-    static final String ACTION_RESULT = "com.hecking.tvlauncher.INSTALL_RESULT";
     private static final int REQ_PERM = 42;
+    private static final String HELP = "Android shows what the app is and asks you before anything is installed.\n\n"
+            + "Only install apps from places you trust.";
 
-    private TextView status;
-    private LinearLayout fileList;
+    // a new name every time: below Android 13 any app can send to this receiver, so the name must not be guessable
+    private final String resultAction = "com.hecking.tvlauncher.INSTALL_RESULT." + UUID.randomUUID();
+
+    private Panel panel;
+    private String status = HELP;
+    private boolean hadAccess;
 
     private final BroadcastReceiver result = new BroadcastReceiver() {
         @Override
@@ -44,191 +49,155 @@ public class InstallerActivity extends Activity {
             if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
                 if (confirm != null) startActivity(confirm);
-                return;
+            } else if (code == PackageInstaller.STATUS_SUCCESS) {
+                tell("Installed. It is on the home screen now.");
+            } else if (code == PackageInstaller.STATUS_FAILURE_ABORTED) {
+                tell("Cancelled. Nothing was installed.");
+            } else {
+                tell("Not installed: " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
             }
-            String msg = (code == PackageInstaller.STATUS_SUCCESS)
-                    ? "Installed"
-                    : "Not installed: " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-            status.setText(msg);
-            Toast.makeText(context, msg, Toast.LENGTH_LONG).show();
         }
     };
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF000000);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(dp(48), dp(48), dp(48), dp(48));
-
-        TextView title = text("Install an app file", 36, 0xFFF5F5F7);
-        TextView help = text("Pick an .apk file from storage. Android will show the app name and its permissions, and you confirm before anything installs. Only install apps from sources you trust.", 18, 0xFF8E8E93);
-        status = text("", 18, 0xFFF5F5F7);
-        fileList = new LinearLayout(this);
-        fileList.setOrientation(LinearLayout.VERTICAL);
-        fileList.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        col.addView(title);
-        col.addView(help);
-        col.addView(fileList);
-        col.addView(status);
-        scroll.addView(col);
-        setContentView(scroll);
-
-        IntentFilter resultFilter = new IntentFilter(ACTION_RESULT);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            // our own result broadcast only: never exported (required on Android 13+)
-            registerReceiver(result, resultFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(result, resultFilter);
-        }
-        // opened with a file already (for example from a file manager): install it straight away
-        if (getIntent() != null && getIntent().getData() != null) {
-            install(getIntent().getData(), null);
-        } else {
-            loadFiles();
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        panel = new Panel(this, this::finish);
+        panel.setBackgroundColor(0xFF1E1815);
+        setContentView(panel);
+        IntentFilter f = new IntentFilter(resultAction);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(result, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(result, f);
+        hadAccess = hasStorageAccess();
+        panel.open(files());
+        // opened with a file, for example from a file manager: go straight to that one
+        if (saved == null && getIntent() != null && getIntent().getData() != null) {
+            Uri u = getIntent().getData();
+            install(u, u.getLastPathSegment() == null ? "this file" : u.getLastPathSegment());
         }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // back from the All files access screen: reload only when there is nothing listed yet,
-        // so an install result message is not wiped
-        if (fileList != null && (!hasStorageAccess() || fileList.getChildCount() == 0)) loadFiles();
-    }
-
-    private boolean hasStorageAccess() {
-        if (android.os.Build.VERSION.SDK_INT >= 30) return android.os.Environment.isExternalStorageManager();
-        return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    /** Lists .apk files in storage. Asks for storage access first if it was not given. */
-    private void loadFiles() {
-        fileList.removeAllViews();
-        if (!hasStorageAccess()) {
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                // Android 11+ hides .apk files from apps unless the user grants "All files access"
-                status.setText("To list .apk files, allow All files access for TV Home, then come back here.");
-                fileList.addView(button("Open All files access", v -> openAllFilesAccess()));
-            } else {
-                // Android 9-10: ordinary storage permission is enough
-                status.setText("Allow storage access to list .apk files.");
-                fileList.addView(button("Allow storage access", v -> requestPermissions(
-                        new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_PERM)));
-            }
-            return;
-        }
-        Uri files = MediaStore.Files.getContentUri("external");
-        try (Cursor c = getContentResolver().query(files,
-                new String[]{MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.Files.FileColumns.SIZE},
-                MediaStore.Files.FileColumns.DISPLAY_NAME + " LIKE ?", new String[]{"%.apk"},
-                MediaStore.Files.FileColumns.DISPLAY_NAME + " COLLATE NOCASE")) {
-            if (c == null || c.getCount() == 0) {
-                status.setText("No .apk files found. Put the file in the Download folder, then reopen this screen.");
-                return;
-            }
-            while (c.moveToNext()) {
-                long id = c.getLong(0);
-                String name = c.getString(1);
-                long size = c.getLong(2);
-                Uri uri = Uri.withAppendedPath(files, String.valueOf(id));
-                String label = name + "  (" + (size / (1024 * 1024)) + " MB)";
-                fileList.addView(button(label, v -> install(uri, name)));
-            }
-        } catch (SecurityException e) {
-            status.setText("Storage access was refused, so no files can be listed.");
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_PERM) loadFiles();
-    }
-
-    private void openAllFilesAccess() {
-        Intent manage = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                .setData(Uri.parse("package:" + getPackageName()));
-        try {
-            startActivity(manage);
-        } catch (android.content.ActivityNotFoundException e) {
-            // the screen exists from Android 11; fall back to the app's details page
-            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    .setData(Uri.parse("package:" + getPackageName())));
+        if (hadAccess != hasStorageAccess()) { // back from the permission screen
+            hadAccess = !hadAccess;
+            panel.refresh();
         }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        try { unregisterReceiver(result); } catch (IllegalArgumentException ignored) { }
+        unregisterReceiver(result);
+    }
+
+    @Override
+    public void onBackPressed() { if (!panel.back()) super.onBackPressed(); }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQ_PERM) {
+            hadAccess = hasStorageAccess();
+            panel.refresh();
+        }
+    }
+
+    private void tell(String s) {
+        status = s;
+        panel.setHint(s);
+    }
+
+    private Panel.Page files() {
+        return new Panel.Page("Install an app", HELP) {
+            @Override
+            void rows(Panel p) {
+                p.setHint(status);
+                if (!hasStorageAccess()) {
+                    p.note(Build.VERSION.SDK_INT >= 30
+                            ? "To find .apk files, Android needs \u201CAll files access\u201D switched on for Hecker TV."
+                            : "To find .apk files, Hecker TV needs access to this TV's storage.");
+                    p.action("Allow access", null, InstallerActivity.this::askForAccess);
+                    p.action("Not now", null, InstallerActivity.this::finish);
+                    return;
+                }
+                int found = 0;
+                Uri all = MediaStore.Files.getContentUri("external");
+                try (Cursor c = getContentResolver().query(all, new String[] { MediaStore.Files.FileColumns._ID,
+                                MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.Files.FileColumns.SIZE },
+                        MediaStore.Files.FileColumns.DISPLAY_NAME + " LIKE ?", new String[] { "%.apk" },
+                        MediaStore.Files.FileColumns.DISPLAY_NAME + " COLLATE NOCASE")) {
+                    while (c != null && c.moveToNext()) {
+                        Uri uri = Uri.withAppendedPath(all, String.valueOf(c.getLong(0)));
+                        String name = c.getString(1);
+                        p.action(name, Formatter.formatShortFileSize(InstallerActivity.this, c.getLong(2)), () -> install(uri, name));
+                        found++;
+                    }
+                } catch (SecurityException e) {
+                    p.note("Storage access was refused, so no files can be listed.");
+                }
+                if (found == 0) p.note("No .apk files here yet. Put one in the Download folder, then look again.");
+                p.action("Look again", null, p::refresh);
+            }
+        };
+    }
+
+    private boolean hasStorageAccess() {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void askForAccess() {
+        if (Build.VERSION.SDK_INT < 30) {
+            requestPermissions(new String[] { Manifest.permission.READ_EXTERNAL_STORAGE }, REQ_PERM);
+            return;
+        }
+        Uri me = Uri.parse("package:" + getPackageName());
+        // not every TV has the direct screen: fall back to the list, then to this app's own page
+        Intent[] ways = {
+                new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, me),
+                new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me),
+        };
+        for (Intent way : ways) {
+            try {
+                startActivity(way);
+                return;
+            } catch (Exception ignored) {
+                // try the next one
+            }
+        }
+        tell("This TV has no screen for that permission.");
     }
 
     private void install(Uri apk, String name) {
-        PackageManager pm = getPackageManager();
-        String shown = name != null ? name : displayName(apk);
-        // show what is about to be installed before it is committed
-        status.setText("Preparing " + shown + " ...");
+        tell("Preparing " + name + " \u2026");
         new Thread(() -> {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
             PackageInstaller.Session session = null;
             try {
-                PackageInstaller installer = pm.getPackageInstaller();
-                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
-                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                int sessionId = installer.createSession(params);
-                session = installer.openSession(sessionId);
+                int id = installer.createSession(new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL));
+                session = installer.openSession(id);
                 try (InputStream in = getContentResolver().openInputStream(apk);
                      OutputStream out = session.openWrite("base.apk", 0, -1)) {
+                    if (in == null) throw new IOException("the file is gone");
                     byte[] buf = new byte[64 * 1024];
                     int n;
                     while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                     session.fsync(out);
                 }
-                Intent done = new Intent(ACTION_RESULT).setPackage(getPackageName());
-                PendingIntent pi = PendingIntent.getBroadcast(this, sessionId, done,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-                session.commit(pi.getIntentSender());
+                runOnUiThread(() -> tell("Installing " + name + " \u2026"));
+                PendingIntent done = PendingIntent.getBroadcast(this, id,
+                        new Intent(resultAction).setPackage(getPackageName()),
+                        PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
+                session.commit(done.getIntentSender());
                 session.close();
-                runOnUiThread(() -> status.setText("Installing " + shown + " ..."));
             } catch (Exception e) {
-                // do not leave a half-written session behind
-                if (session != null) session.abandon();
-                runOnUiThread(() -> status.setText("Could not read this file: " + e.getMessage()));
+                if (session != null) session.abandon(); // no half-written session left behind
+                runOnUiThread(() -> tell("Could not read this file: " + e.getMessage()));
             }
         }, "apk-install").start();
-    }
-
-    private String displayName(Uri uri) {
-        String last = uri.getLastPathSegment();
-        return last == null ? "this file" : last;
-    }
-
-    private TextView text(String s, int size, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(12), 0, dp(12));
-        return t;
-    }
-
-    private View button(String label, View.OnClickListener action) {
-        TextView b = text(label, 22, 0xFFF5F5F7);
-        b.setBackgroundColor(0xFF1C1C1E);
-        b.setPadding(dp(32), dp(18), dp(32), dp(18));
-        b.setFocusable(true);
-        b.setClickable(true);
-        b.setOnClickListener(action);
-        b.setOnFocusChangeListener((v, f) -> b.setBackgroundColor(f ? 0xFF3A3A3C : 0xFF1C1C1E));
-        return b;
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }
